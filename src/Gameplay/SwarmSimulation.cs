@@ -177,6 +177,7 @@ public partial class SwarmSimulation : Node2D
     public bool IsGigaDrillAligning => _isGigaDrillAligning;
     public float GigaDrillCanardFireSide => _gigaDrillCanardFireSide;
     public bool GigaDrillCanardPulseActive => _gigaDrillCanardPulseActive;
+    public Asteroid.VoxelType GigaDrillGrindMaterial => _gigaDrillGrindMaterial;
 
     // =========================================================================
     // PARAMETER SACRIFICIAL DART PLASMA BOOST, KUBAH PARABOLA, & RETRO-BRAKE [SPACE]
@@ -371,6 +372,8 @@ public partial class SwarmSimulation : Node2D
     private float _gigaDrillLinearDist = 0.0f;
     private float _gigaDrillLaunchSpeed = 1850.0f;
     private readonly List<(Vector2 worldCenter, VoxelType type)> _destroyedVoxelsBuffer = new();
+    private Asteroid.VoxelType _gigaDrillGrindMaterial = Asteroid.VoxelType.Empty;
+    private float _drillMaterialResetTimer = 0.0f;
 
     public bool IsRammingEnemyCore => _isRammingEnemyCore;
 
@@ -3682,6 +3685,7 @@ public partial class SwarmSimulation : Node2D
 
         // Picu guncangan kamera dan ledakan radial di pangkal bor
         EmitSignal(SignalName.GigaDrillLaunched, _gigaDrillTipPos, nozzlePos, _gigaDrillAimDir, _gigaDrillLaunchCharge);
+        GeometrySwarm.Audio.EngineThrusterAudio.Instance?.TriggerDrillLaunch(_gigaDrillTipPos, _gigaDrillLaunchCharge);
 
         // Nyalakan unit exhaust driller terawal jika trigger time <= 0.04s
         int exhaustStartIdx = _gigaDrillExhaustStartIndex;
@@ -3814,12 +3818,34 @@ public partial class SwarmSimulation : Node2D
         _activeDefenderCoreCount = 0;
 
         EmitSignal(SignalName.GigaDrillNoseBreached, breachCenter, _gigaDrillAimDir, Math.Max(1, breachedCount));
+        GeometrySwarm.Audio.EngineThrusterAudio.Instance?.TriggerDrillNoseBreach(breachCenter);
         RefreshFoundryGui();
     }
 
     private void UpdateActiveGigaDrill(float dt)
     {
-        if (!_isGigaDrillActive) return;
+        if (!_isGigaDrillActive)
+        {
+            _gigaDrillGrindMaterial = Asteroid.VoxelType.Empty;
+            return;
+        }
+
+        if (_drillMaterialResetTimer > 0.0f)
+        {
+            _drillMaterialResetTimer -= dt;
+            if (_drillMaterialResetTimer <= 0.0f)
+            {
+                _gigaDrillGrindMaterial = _isGrindingAsteroid ? Asteroid.VoxelType.Rock : Asteroid.VoxelType.Empty;
+            }
+        }
+        else if (_isGrindingAsteroid)
+        {
+            _gigaDrillGrindMaterial = Asteroid.VoxelType.Rock;
+        }
+        else
+        {
+            _gigaDrillGrindMaterial = Asteroid.VoxelType.Empty;
+        }
 
         int aliveDrillers = 0;
         int aliveDefenders = 0;
@@ -4523,6 +4549,7 @@ public partial class SwarmSimulation : Node2D
             _isGigaDrillActive = false;
             _isGigaDrillAligning = false;
             EmitSignal(SignalName.GigaDrillDetonated, _gigaDrillTipPos, basePos, 0);
+            GeometrySwarm.Audio.EngineThrusterAudio.Instance?.TriggerCraterBlast(_gigaDrillTipPos, 22.0f);
 
             _world.Query(in _allSwarmQuery, (ref PositionComponent pos, ref VelocityComponent vel, ref SwarmUnitComponent swarm, ref VisualComponent vis) =>
             {
@@ -4731,6 +4758,8 @@ public partial class SwarmSimulation : Node2D
             {
                 var broken = _destroyedVoxelsBuffer[v];
                 SpawnVoxelErosionDebris(broken.worldCenter, -_gigaDrillAimDir, broken.type);
+                _gigaDrillGrindMaterial = broken.type;
+                _drillMaterialResetTimer = 0.16f;
             }
 
             // Dorong lurus searah mata bor tanpa torsi acak agar batu tidak berputar liar di bawah mata bor
@@ -4838,6 +4867,8 @@ public partial class SwarmSimulation : Node2D
             {
                 var broken = _destroyedVoxelsBuffer[v];
                 SpawnVoxelErosionDebris(broken.worldCenter, -_gigaDrillAimDir, broken.type);
+                _gigaDrillGrindMaterial = broken.type;
+                _drillMaterialResetTimer = 0.16f;
             }
             hitAsteroid.ApplyCentralImpulse(_gigaDrillAimDir * 42000.0f);
         }
@@ -4923,6 +4954,7 @@ public partial class SwarmSimulation : Node2D
         _activeDrillFormationCount = 0;
 
         EmitSignal(SignalName.GigaDrillDetonated, detPos, basePos, totalPowerCount);
+        GeometrySwarm.Audio.EngineThrusterAudio.Instance?.TriggerDrillSupernova(detPos, totalPowerCount);
         RefreshFoundryGui();
     }
 

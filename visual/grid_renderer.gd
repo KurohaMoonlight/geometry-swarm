@@ -9,13 +9,13 @@ const GridPhysicsClass = preload("res://core/physics/grid_physics.gd")
 ##   atau pada interval rendah, tanpa loop sqrt gravitasi berat di setiap bintang.
 
 @export_group("Palet Warna Geometry Wars (Neon Ungu Redup)")
-@export var rest_color: Color = Color(0.30, 0.09, 0.52, 0.38)
+@export var rest_color: Color = Color(0.35, 0.12, 0.60, 0.45)
 @export var surge_color: Color = Color(1.95, 0.42, 3.10, 0.95)
 @export var rift_color: Color = Color(3.6, 2.3, 1.2, 1.0)
 
 @export_group("Garis Grid")
-@export var line_width: float = 1.0
-@export var antialiased: bool = false
+@export var line_width: float = 1.35
+@export var antialiased: bool = true
 
 @export_group("Parallax Starfield")
 @export var enable_starfield: bool = true
@@ -227,7 +227,7 @@ func _draw() -> void:
 				static_list.append(physics.positions[row_offset + max_c])
 				static_list.append(physics.base_positions[row_offset + cols - 1])
 				
-			var h_end: int = mini(max_c, cols - 2)
+			var h_end: int = mini(max_c - 1, cols - 2)
 			for c in range(min_c, h_end + 1):
 				var idx_a: int = row_offset + c
 				var idx_b: int = idx_a + 1
@@ -297,7 +297,7 @@ func _draw() -> void:
 				static_list.append(physics.positions[max_r * cols + c])
 				static_list.append(physics.base_positions[last_row_offset + c])
 				
-			var v_end: int = mini(max_r, rows - 2)
+			var v_end: int = mini(max_r - 1, rows - 2)
 			for r in range(min_r, v_end + 1):
 				var idx_a: int = r * cols + c
 				var idx_b: int = (r + 1) * cols + c

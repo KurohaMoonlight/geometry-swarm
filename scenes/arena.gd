@@ -533,7 +533,9 @@ func _exit_tree() -> void:
 	Engine.time_scale = 1.0
 
 func _update_grid_size() -> void:
-	var grid_size: Vector2 = half_grid_size * 2.0
+	var vp_size: Vector2 = get_viewport_rect().size
+	var grid_size: Vector2 = vp_size * 1.5
+	half_grid_size = grid_size * 0.5
 	var p_pos: Vector2 = player_camera.get_screen_center_position() if player_camera else (player_core.global_position if player_core else Vector2.ZERO)
 	grid_physics.setup_grid(grid_size, 80.0, 80.0)
 	grid_physics.sync_window_to_center(p_pos, half_grid_size)

@@ -43,11 +43,13 @@ public partial class EngineThrusterAudio : AudioStreamPlayer
     private const float InvSampleRate = 1.0f / SampleRate;
     private const float TwoPi = Mathf.Tau;
 
-    // Horizon buffer rendah-latensi (~45ms lead) di dalam ring buffer 220ms
-    private const float GeneratorBufferSeconds = 0.22f;
+    // Horizon buffer aman bebas underrun (~66ms lead) di dalam ring buffer 250ms
+    private const float GeneratorBufferSeconds = 0.25f;
     private const int TotalBufferFrames = (int)(SampleRate * GeneratorBufferSeconds);
-    private const int TargetLeadFrames = 1984;
-    private const int EmergencyPreFillFrames = 768;
+    private const int TargetLeadFrames = 2940; // ~66.7ms (4 frames buffer cushion at 60 FPS)
+    private const int EmergencyPreFillFrames = 1470; // ~33.3ms
+    private const int MaxChunkFrames = 4096;
+    private readonly Vector2[] _outputBuffer = new Vector2[MaxChunkFrames];
 
     // =========================================================================
     // BUS 1: STATE OSILATOR PROPULSI MEGAH & SWARM HARMONIC PAD
@@ -153,12 +155,30 @@ public partial class EngineThrusterAudio : AudioStreamPlayer
     private float _targetLaserPan = 0.0f;
     private float _curLaserPan = 0.0f;
 
+    // BUS 2 (SUPER GIGA DRILL LAYERED SOUNDSCAPE STATE)
+    private float _targetDrillSpoolVol = 0.0f;
+    private float _curDrillSpoolVol = 0.0f;
+    private float _targetDrillJetVol = 0.0f;
+    private float _curDrillJetVol = 0.0f;
     private float _targetDrillGrindVol = 0.0f;
     private float _curDrillGrindVol = 0.0f;
+    private float _targetCanardHissVol = 0.0f;
+    private float _curCanardHissVol = 0.0f;
+
     private float _targetDrillFreq = 62.0f;
     private float _curDrillFreq = 62.0f;
     private float _targetDrillPan = 0.0f;
     private float _curDrillPan = 0.0f;
+
+    private float _targetDrillRockWeight = 0.0f;
+    private float _curDrillRockWeight = 0.0f;
+    private float _targetDrillCrystalWeight = 0.0f;
+    private float _curDrillCrystalWeight = 0.0f;
+    private float _targetDrillMetalWeight = 0.0f;
+    private float _curDrillMetalWeight = 0.0f;
+    private float _targetDrillCoreWeight = 0.0f;
+    private float _curDrillCoreWeight = 0.0f;
+    private float _curDrillChargeRatio = 0.0f;
 
     private float _phaseLaserFund = 0.0f;
     private float _phaseLaserDetune = 0.0f;
@@ -183,6 +203,13 @@ public partial class EngineThrusterAudio : AudioStreamPlayer
     private float _phaseAetherSiphon2 = 0.0f;
     private float _phaseDrillFund = 0.0f;
     private float _phaseDrillMod = 0.0f;
+    private float _phaseDrillChopper = 0.0f;
+    private float _phaseDrillTurbineCar = 0.0f;
+    private float _phaseDrillTurbineMod = 0.0f;
+    private float _phaseDrillMachPulse = 0.0f;
+    private float _phaseDrillCrystal1 = 0.0f;
+    private float _phaseDrillCrystal2 = 0.0f;
+    private float _phaseDrillMetalSaw = 0.0f;
 
     // Filter uap batuan tergerus (4-pole soft vapor bandpass, tanpa gerusan kasar)
     private float _vaporLp1L = 0.0f;
@@ -192,8 +219,17 @@ public partial class EngineThrusterAudio : AudioStreamPlayer
     private float _vaporLp2R = 0.0f;
     private float _vaporHpR = 0.0f;
 
-    private float _drillNoiseLpL = 0.0f;
-    private float _drillNoiseLpR = 0.0f;
+    // Filter Giga Drill Layers (Flutter, Jet, Rock, Crystal, Canard)
+    private float _drillFlutterBpL = 0.0f;
+    private float _drillFlutterBpR = 0.0f;
+    private float _drillCanardHpL = 0.0f;
+    private float _drillCanardHpR = 0.0f;
+    private float _drillJetLpL = 0.0f;
+    private float _drillJetLpR = 0.0f;
+    private float _drillRockLpL = 0.0f;
+    private float _drillRockLpR = 0.0f;
+    private float _drillCrystalHpL = 0.0f;
+    private float _drillCrystalHpR = 0.0f;
 
     private double _lastRockVaporPuffTimeSec = -10.0;
     private double _lastCrystalChimeTimeSec = -10.0;
@@ -288,7 +324,10 @@ public partial class EngineThrusterAudio : AudioStreamPlayer
         AetherSupernova = 1,
         BoulderCollisionSlam = 2,
         PreSupernovaPulse = 3,
-        DrillCraterBlast = 4
+        DrillCraterBlast = 4,
+        DrillLaunchKick = 5,
+        DrillNoseBreach = 6,
+        DrillSupernovaBlast = 7
     }
 
     private struct DestructionVoice
@@ -372,9 +411,10 @@ public partial class EngineThrusterAudio : AudioStreamPlayer
         if (_playback == null) return;
         int available = _playback.GetFramesAvailable();
         int toPush = Math.Min(available, EmergencyPreFillFrames);
-        for (int i = 0; i < toPush; i++)
+        if (toPush > 0)
         {
-            _playback.PushFrame(Vector2.Zero);
+            Array.Clear(_outputBuffer, 0, toPush);
+            _playback.PushBuffer(new ReadOnlySpan<Vector2>(_outputBuffer, 0, toPush));
         }
     }
 
@@ -748,6 +788,61 @@ public partial class EngineThrusterAudio : AudioStreamPlayer
         _explosionDuckEnv = MathF.Max(_explosionDuckEnv, 0.30f * atten);
     }
 
+    /// <summary>
+    /// Memicu hentakan pneumatik & semburan jet ignition saat Super Giga Drill meluncur lepas.
+    /// </summary>
+    public void TriggerDrillLaunch(Vector2 worldPos, float charge)
+    {
+        ComputeSpatialGain(worldPos, maxDist: 2200.0f, out float atten, out float pan);
+        if (atten <= 0.015f) return;
+
+        float scale = Mathf.Clamp(charge, 0.75f, 1.40f);
+        SpawnDestructionVoice(
+            kind: DestructionSoundKind.DrillLaunchKick,
+            duration: 0.28f,
+            scale: scale,
+            volume: 0.46f * atten * scale,
+            pan: pan
+        );
+        _explosionDuckEnv = MathF.Max(_explosionDuckEnv, 0.22f * atten);
+    }
+
+    /// <summary>
+    /// Memicu suara denting rekahan perisai kristal hidung bor saat hancur menabrak rintangan keras.
+    /// </summary>
+    public void TriggerDrillNoseBreach(Vector2 worldPos)
+    {
+        ComputeSpatialGain(worldPos, maxDist: 2200.0f, out float atten, out float pan);
+        if (atten <= 0.015f) return;
+
+        SpawnDestructionVoice(
+            kind: DestructionSoundKind.DrillNoseBreach,
+            duration: 0.38f,
+            scale: 1.0f,
+            volume: 0.52f * atten,
+            pan: pan
+        );
+    }
+
+    /// <summary>
+    /// Memicu ledakan kosmik Supernova terdalam saat Super Giga Drill berhasil menghancurkan Hive Core Musuh.
+    /// </summary>
+    public void TriggerDrillSupernova(Vector2 worldPos, int powerCount)
+    {
+        ComputeSpatialGain(worldPos, maxDist: 2800.0f, out float atten, out float pan);
+        if (atten <= 0.015f) return;
+
+        float scale = Mathf.Clamp(powerCount / 20.0f, 0.90f, 1.85f);
+        SpawnDestructionVoice(
+            kind: DestructionSoundKind.DrillSupernovaBlast,
+            duration: 0.75f,
+            scale: scale,
+            volume: 0.72f * atten,
+            pan: pan
+        );
+        _explosionDuckEnv = MathF.Max(_explosionDuckEnv, 0.60f * atten);
+    }
+
     private void SpawnGrainVoice(
         bool isCrystal,
         float freqStart,
@@ -960,10 +1055,6 @@ public partial class EngineThrusterAudio : AudioStreamPlayer
         float aetherSiphonVol = 0.0f;
         float laserPan = 0.0f;
 
-        float drillGrindVol = 0.0f;
-        float drillFreq = 62.0f;
-        float drillPan = 0.0f;
-
         if (sim != null && IsInstanceValid(sim))
         {
             // A. Laser Penambangan Pemain
@@ -1055,31 +1146,99 @@ public partial class EngineThrusterAudio : AudioStreamPlayer
                 _targetMineralHeat = 0.0f;
             }
 
-            // C. Super Giga Drill Charging & Grinding (diturunkan agar tetap nyaman)
+            // C. Super Giga Drill Layered Audio System (Dart Whirring, Thruster Roar, Material Grinding)
+            float drillSpoolVol = 0.0f;
+            float drillJetVol = 0.0f;
+            float drillGrindVol = 0.0f;
+            float canardHissVol = 0.0f;
+            float drillFreq = 62.0f;
+            float drillPan = 0.0f;
+            float rockWeight = 0.0f;
+            float crystalWeight = 0.0f;
+            float metalWeight = 0.0f;
+            float coreWeight = 0.0f;
+
             if (sim.IsChargingDrill)
             {
                 float cp = sim.DrillChargeRatio;
-                drillGrindVol = Mathf.Lerp(0.06f, 0.16f, cp);
-                drillFreq = Mathf.Lerp(50.0f, 102.0f, cp * cp);
+                _curDrillChargeRatio = cp;
+                drillSpoolVol = Mathf.Lerp(0.09f, 0.22f, cp);
+                drillFreq = Mathf.Lerp(52.0f, 106.0f, cp * cp);
                 drillPan = 0.0f;
+
+                if (sim.GigaDrillCanardPulseActive || sim.IsGigaDrillAligning)
+                {
+                    canardHissVol = 0.065f;
+                }
             }
             else if (sim.IsGigaDrillActive)
             {
-                ComputeSpatialGain(sim.GigaDrillTipPosition, maxDist: 2100.0f, out float dAtten, out float dPan);
+                ComputeSpatialGain(sim.GigaDrillTipPosition, maxDist: 2200.0f, out float dAtten, out float dPan);
                 drillPan = dPan;
-                if (sim.IsGigaDrillGrindingAsteroid || sim.IsRammingEnemyCore)
+                _curDrillChargeRatio = 1.0f;
+
+                // Jet thruster exhaust roar and spool humming while flying
+                drillJetVol = 0.13f * dAtten;
+                drillSpoolVol = 0.08f * dAtten;
+
+                if (sim.GigaDrillCanardPulseActive || sim.IsGigaDrillAligning)
                 {
-                    drillGrindVol = 0.14f * MathF.Max(0.40f, dAtten);
-                    drillFreq = sim.IsRammingEnemyCore ? 76.0f : 62.0f;
-                    // Tambahkan desis uap lembut saat bor menggerus batu
-                    rockVaporVol = MathF.Max(rockVaporVol, 0.042f * dAtten);
+                    canardHissVol = 0.055f * dAtten;
+                }
+
+                if (sim.IsRammingEnemyCore)
+                {
+                    drillGrindVol = 0.20f * MathF.Max(0.50f, dAtten);
+                    coreWeight = 1.0f;
+                    drillFreq = 58.0f; // Motor drag / heavy resistance
+                }
+                else if (sim.IsGigaDrillGrindingAsteroid)
+                {
+                    drillGrindVol = 0.17f * MathF.Max(0.40f, dAtten);
+                    drillFreq = 64.0f;
+
+                    // Differentiate material being ground
+                    var mat = sim.GigaDrillGrindMaterial;
+                    switch (mat)
+                    {
+                        case Asteroid.VoxelType.ResourceQuartz:
+                        case Asteroid.VoxelType.ResourceVortexum:
+                        case Asteroid.VoxelType.ResourceAether:
+                            crystalWeight = 1.0f;
+                            drillFreq = 72.0f;
+                            break;
+                        case Asteroid.VoxelType.ResourceFerrite:
+                        case Asteroid.VoxelType.ResourceCarbide:
+                            metalWeight = 1.0f;
+                            drillFreq = 66.0f;
+                            break;
+                        default:
+                            rockWeight = 1.0f;
+                            break;
+                    }
+
+                    rockVaporVol = MathF.Max(rockVaporVol, 0.045f * dAtten);
                 }
                 else
                 {
-                    drillGrindVol = 0.10f * dAtten;
-                    drillFreq = 82.0f;
+                    drillFreq = 84.0f;
                 }
             }
+            else
+            {
+                _curDrillChargeRatio = 0.0f;
+            }
+
+            _targetDrillSpoolVol = drillSpoolVol;
+            _targetDrillJetVol = drillJetVol;
+            _targetDrillGrindVol = drillGrindVol;
+            _targetCanardHissVol = canardHissVol;
+            _targetDrillFreq = drillFreq;
+            _targetDrillPan = drillPan;
+            _targetDrillRockWeight = rockWeight;
+            _targetDrillCrystalWeight = crystalWeight;
+            _targetDrillMetalWeight = metalWeight;
+            _targetDrillCoreWeight = coreWeight;
         }
 
         _targetLaserBeamVol = laserBeamVol;
@@ -1089,10 +1248,6 @@ public partial class EngineThrusterAudio : AudioStreamPlayer
         _targetMineralFreq = mineralFreq;
         _targetAetherSiphonVol = aetherSiphonVol;
         _targetLaserPan = laserPan;
-
-        _targetDrillGrindVol = drillGrindVol;
-        _targetDrillFreq = drillFreq;
-        _targetDrillPan = drillPan;
 
         // ---------------------------------------------------------------------
         // 3. TARGET BUS FRAKTUR TEKTONIK MENJELANG BATU HANCUR (_isDestroying)
@@ -1169,6 +1324,7 @@ public partial class EngineThrusterAudio : AudioStreamPlayer
         int framesToPush = TargetLeadFrames - queuedFrames;
         if (framesToPush <= 0) return;
         if (framesToPush > availableFrames) framesToPush = availableFrames;
+        if (framesToPush > MaxChunkFrames) framesToPush = MaxChunkFrames;
 
         bool anyGrainActive = false;
         for (int g = 0; g < MaxGrainVoices; g++)
@@ -1202,15 +1358,16 @@ public partial class EngineThrusterAudio : AudioStreamPlayer
             && _curRockVaporVol < 0.0005f && _targetRockVaporVol < 0.0005f
             && _curMineralResonanceVol < 0.0005f && _targetMineralResonanceVol < 0.0005f
             && _curAetherSiphonVol < 0.0005f && _targetAetherSiphonVol < 0.0005f
+            && _curDrillSpoolVol < 0.0005f && _targetDrillSpoolVol < 0.0005f
+            && _curDrillJetVol < 0.0005f && _targetDrillJetVol < 0.0005f
             && _curDrillGrindVol < 0.0005f && _targetDrillGrindVol < 0.0005f
+            && _curCanardHissVol < 0.0005f && _targetCanardHissVol < 0.0005f
             && _curFractureCreakVol < 0.0005f && _targetFractureCreakVol < 0.0005f;
 
         if (isTotallySilent)
         {
-            for (int i = 0; i < framesToPush; i++)
-            {
-                _playback.PushFrame(Vector2.Zero);
-            }
+            Array.Clear(_outputBuffer, 0, framesToPush);
+            _playback.PushBuffer(new ReadOnlySpan<Vector2>(_outputBuffer, 0, framesToPush));
             return;
         }
 
@@ -1246,9 +1403,16 @@ public partial class EngineThrusterAudio : AudioStreamPlayer
             _curAetherSiphonVol += (_targetAetherSiphonVol - _curAetherSiphonVol) * EnvSmoothAlpha;
             _curLaserPan += (_targetLaserPan - _curLaserPan) * EnvSmoothAlpha;
 
+            _curDrillSpoolVol += (_targetDrillSpoolVol - _curDrillSpoolVol) * EnvSmoothAlpha;
+            _curDrillJetVol += (_targetDrillJetVol - _curDrillJetVol) * EnvSmoothAlpha;
             _curDrillGrindVol += (_targetDrillGrindVol - _curDrillGrindVol) * EnvSmoothAlpha;
+            _curCanardHissVol += (_targetCanardHissVol - _curCanardHissVol) * EnvSmoothAlpha;
             _curDrillFreq += (_targetDrillFreq - _curDrillFreq) * FreqSmoothAlpha;
             _curDrillPan += (_targetDrillPan - _curDrillPan) * EnvSmoothAlpha;
+            _curDrillRockWeight += (_targetDrillRockWeight - _curDrillRockWeight) * EnvSmoothAlpha;
+            _curDrillCrystalWeight += (_targetDrillCrystalWeight - _curDrillCrystalWeight) * EnvSmoothAlpha;
+            _curDrillMetalWeight += (_targetDrillMetalWeight - _curDrillMetalWeight) * EnvSmoothAlpha;
+            _curDrillCoreWeight += (_targetDrillCoreWeight - _curDrillCoreWeight) * EnvSmoothAlpha;
 
             _curFractureCreakVol += (_targetFractureCreakVol - _curFractureCreakVol) * EnvSmoothAlpha;
             _curFractureFreq += (_targetFractureFreq - _curFractureFreq) * FreqSmoothAlpha;
@@ -1561,26 +1725,144 @@ public partial class EngineThrusterAudio : AudioStreamPlayer
                 }
             }
 
-            // 5. Super Giga Drill Rotary Hum
-            if (_curDrillGrindVol > 0.0006f)
+            // 5. Super Giga Drill Layered Soundscape (Dart Whirring, Thruster Roar, Material Grinding)
+            if (_curDrillSpoolVol > 0.0005f || _curDrillJetVol > 0.0005f || _curDrillGrindVol > 0.0005f || _curCanardHissVol > 0.0005f)
             {
                 StereoPanFactors(_curDrillPan, out float dPanL, out float dPanR);
 
-                _phaseDrillMod = WrapPhase(_phaseDrillMod + 13.0f * InvSampleRate);
-                float spiralPulse = 0.78f + 0.22f * MathF.Sin(_phaseDrillMod * TwoPi);
+                float drillTotalL = 0.0f;
+                float drillTotalR = 0.0f;
+
+                // -------------------------------------------------------------
+                // A. Base Rotary Hum & Spiral Pulse
+                // -------------------------------------------------------------
+                _phaseDrillMod = WrapPhase(_phaseDrillMod + 14.0f * InvSampleRate);
+                float spiralPulse = 0.76f + 0.24f * MathF.Sin(_phaseDrillMod * TwoPi);
 
                 _phaseDrillFund = WrapPhase(_phaseDrillFund + _curDrillFreq * InvSampleRate);
-                float drillTone = (MathF.Sin(_phaseDrillFund * TwoPi) * 0.70f
-                                 + MathF.Sin(_phaseDrillFund * 1.5f * TwoPi) * 0.30f) * 0.55f;
+                float drillBaseSine = (MathF.Sin(_phaseDrillFund * TwoPi) * 0.72f
+                                     + MathF.Sin(_phaseDrillFund * 1.5f * TwoPi) * 0.28f);
 
-                _drillNoiseLpL += 0.10f * (noiseL - _drillNoiseLpL);
-                _drillNoiseLpR += 0.10f * (noiseR - _drillNoiseLpR);
+                // -------------------------------------------------------------
+                // B. Layer 1: Swarm Dart Flutter & Turbine Spool-Up
+                // -------------------------------------------------------------
+                if (_curDrillSpoolVol > 0.0006f)
+                {
+                    // Flutter chopper (8 -> 34 Hz as charge increases)
+                    float chopRate = 8.0f + 26.0f * _curDrillChargeRatio;
+                    _phaseDrillChopper = WrapPhase(_phaseDrillChopper + chopRate * InvSampleRate);
+                    float flutterLfo = 0.52f + 0.48f * MathF.Sin(_phaseDrillChopper * TwoPi);
 
-                float grindL = (drillTone + _drillNoiseLpL * 0.22f) * spiralPulse * _curDrillGrindVol;
-                float grindR = (drillTone + _drillNoiseLpR * 0.22f) * spiralPulse * _curDrillGrindVol;
+                    // Flutter bandpass noise (simulates dart blades cutting air/space)
+                    _drillFlutterBpL += 0.12f * (noiseL - _drillFlutterBpL);
+                    _drillFlutterBpR += 0.12f * (noiseR - _drillFlutterBpR);
+                    float dartFlutter = (_drillFlutterBpL + _drillFlutterBpR) * 0.5f * flutterLfo;
 
-                busMiningL += grindL * dPanL;
-                busMiningR += grindR * dPanR;
+                    // Magnetic Turbine FM Spool-up (harmonic whine)
+                    float turbineCarHz = 66.0f + 24.0f * _curDrillChargeRatio;
+                    float turbineModHz = 110.0f + 280.0f * (_curDrillChargeRatio * _curDrillChargeRatio);
+                    _phaseDrillTurbineCar = WrapPhase(_phaseDrillTurbineCar + turbineCarHz * InvSampleRate);
+                    _phaseDrillTurbineMod = WrapPhase(_phaseDrillTurbineMod + turbineModHz * InvSampleRate);
+                    float fmMod = MathF.Sin(_phaseDrillTurbineMod * TwoPi) * (0.8f + 1.8f * _curDrillChargeRatio);
+                    float turbineTone = MathF.Sin((_phaseDrillTurbineCar + fmMod * 0.08f) * TwoPi) * 0.45f;
+
+                    float spoolOut = (drillBaseSine * 0.35f + dartFlutter * 0.45f + turbineTone * 0.40f) * _curDrillSpoolVol;
+                    drillTotalL += spoolOut;
+                    drillTotalR += spoolOut;
+                }
+
+                // -------------------------------------------------------------
+                // C. Canard RCS Stabilization Hiss
+                // -------------------------------------------------------------
+                if (_curCanardHissVol > 0.0006f)
+                {
+                    // High-pass jet hiss
+                    _drillCanardHpL += 0.28f * (noiseL - _drillCanardHpL);
+                    _drillCanardHpR += 0.28f * (noiseR - _drillCanardHpR);
+                    float hissL = (noiseL - _drillCanardHpL) * _curCanardHissVol * 0.40f;
+                    float hissR = (noiseR - _drillCanardHpR) * _curCanardHissVol * 0.40f;
+                    drillTotalL += hissL;
+                    drillTotalR += hissR;
+                }
+
+                // -------------------------------------------------------------
+                // D. Layer 2: Ion Ramjet Thruster Roar (In-Flight Cruise)
+                // -------------------------------------------------------------
+                if (_curDrillJetVol > 0.0006f)
+                {
+                    _phaseDrillMachPulse = WrapPhase(_phaseDrillMachPulse + 24.0f * InvSampleRate);
+                    float machDiamond = 0.82f + 0.18f * MathF.Sin(_phaseDrillMachPulse * TwoPi);
+
+                    _drillJetLpL += 0.15f * (noiseL - _drillJetLpL);
+                    _drillJetLpR += 0.15f * (noiseR - _drillJetLpR);
+
+                    float jetL = (_drillJetLpL * 0.65f + drillBaseSine * 0.35f) * machDiamond * _curDrillJetVol;
+                    float jetR = (_drillJetLpR * 0.65f + drillBaseSine * 0.35f) * machDiamond * _curDrillJetVol;
+                    drillTotalL += jetL;
+                    drillTotalR += jetR;
+                }
+
+                // -------------------------------------------------------------
+                // E. Layer 3: Material-Dependent Grinding
+                // -------------------------------------------------------------
+                if (_curDrillGrindVol > 0.0006f)
+                {
+                    float grindMixL = 0.0f;
+                    float grindMixR = 0.0f;
+
+                    // 1. Rock Grinding (Crunchy, deep granular rumble)
+                    if (_curDrillRockWeight > 0.01f)
+                    {
+                        _drillRockLpL += 0.07f * (noiseL - _drillRockLpL);
+                        _drillRockLpR += 0.07f * (noiseR - _drillRockLpR);
+                        float rockRumble = (_drillRockLpL + _drillRockLpR) * 0.5f;
+                        grindMixL += (drillBaseSine * 0.45f + rockRumble * 0.65f) * _curDrillRockWeight;
+                        grindMixR += (drillBaseSine * 0.45f + rockRumble * 0.65f) * _curDrillRockWeight;
+                    }
+
+                    // 2. Crystal & Rare Ore Grinding (Resonant singing glass + ion sparks)
+                    if (_curDrillCrystalWeight > 0.01f)
+                    {
+                        _phaseDrillCrystal1 = WrapPhase(_phaseDrillCrystal1 + 1850.0f * InvSampleRate);
+                        _phaseDrillCrystal2 = WrapPhase(_phaseDrillCrystal2 + 2775.0f * InvSampleRate);
+                        float crystalTone = (MathF.Sin(_phaseDrillCrystal1 * TwoPi) * 0.55f
+                                           + MathF.Sin(_phaseDrillCrystal2 * TwoPi) * 0.45f) * 0.32f;
+
+                        // High-pass sparkling static
+                        _drillCrystalHpL += 0.35f * (noiseL - _drillCrystalHpL);
+                        _drillCrystalHpR += 0.35f * (noiseR - _drillCrystalHpR);
+                        float sizzleL = (noiseL - _drillCrystalHpL) * 0.38f;
+                        float sizzleR = (noiseR - _drillCrystalHpR) * 0.38f;
+
+                        grindMixL += (crystalTone + sizzleL) * _curDrillCrystalWeight;
+                        grindMixR += (crystalTone + sizzleR) * _curDrillCrystalWeight;
+                    }
+
+                    // 3. Metal & Carbide Grinding (Sawtooth screeches / friction saw)
+                    if (_curDrillMetalWeight > 0.01f)
+                    {
+                        _phaseDrillMetalSaw = WrapPhase(_phaseDrillMetalSaw + 820.0f * InvSampleRate);
+                        float saw = (2.0f * _phaseDrillMetalSaw - 1.0f) * 0.28f;
+                        float sawDistort = MathF.Tanh(saw * 2.2f) * 0.35f;
+                        grindMixL += (drillBaseSine * 0.30f + sawDistort) * _curDrillMetalWeight;
+                        grindMixR += (drillBaseSine * 0.30f + sawDistort) * _curDrillMetalWeight;
+                    }
+
+                    // 4. Hive Core Boss Ramming (Shield distortion & motor drag)
+                    if (_curDrillCoreWeight > 0.01f)
+                    {
+                        float coreBuzz = MathF.Sin(_phaseDrillFund * 2.0f * TwoPi);
+                        float coreFuzz = MathF.Tanh(coreBuzz * 2.8f) * 0.42f;
+                        grindMixL += (drillBaseSine * 0.60f + coreFuzz * 0.55f) * _curDrillCoreWeight;
+                        grindMixR += (drillBaseSine * 0.60f + coreFuzz * 0.55f) * _curDrillCoreWeight;
+                    }
+
+                    drillTotalL += grindMixL * spiralPulse * _curDrillGrindVol;
+                    drillTotalR += grindMixR * spiralPulse * _curDrillGrindVol;
+                }
+
+                busMiningL += drillTotalL * dPanL;
+                busMiningR += drillTotalR * dPanR;
             }
 
             // 6. Polyphonic Voxel Vapor Puff & Crystal Chime Voices (10 Voices)
@@ -1772,6 +2054,54 @@ public partial class EngineThrusterAudio : AudioStreamPlayer
                             outR = sub + (lpR * 0.46f + bpR * 0.38f) * expDecay;
                             break;
                         }
+
+                        case DestructionSoundKind.DrillLaunchKick:
+                        {
+                            float kickEnv = MathF.Exp(-8.5f * normTime);
+                            float kickFreq = (34.0f + 62.0f * kickEnv) * dv.Scale;
+                            dv.SubPhase = WrapPhase(dv.SubPhase + kickFreq * InvSampleRate);
+                            float sub = MathF.Sin(dv.SubPhase * TwoPi) * kickEnv * 0.78f;
+
+                            float cutoff = 240.0f + 1400.0f * kickEnv;
+                            ProcessSvfBandpass(noiseL, cutoff, q: 1.8f, ref dv.SvfIc1L, ref dv.SvfIc2L, out float bpL, out float lpL);
+                            ProcessSvfBandpass(noiseR, cutoff, q: 1.8f, ref dv.SvfIc1R, ref dv.SvfIc2R, out float bpR, out float lpR);
+
+                            outL = sub + (lpL * 0.35f + bpL * 0.30f) * expDecay;
+                            outR = sub + (lpR * 0.35f + bpR * 0.30f) * expDecay;
+                            break;
+                        }
+
+                        case DestructionSoundKind.DrillNoseBreach:
+                        {
+                            float breachEnv = MathF.Exp(-7.0f * normTime);
+                            float toneFreq = 380.0f + 870.0f * breachEnv;
+                            dv.BodyPhase1 = WrapPhase(dv.BodyPhase1 + toneFreq * InvSampleRate);
+                            float ping = MathF.Sin(dv.BodyPhase1 * TwoPi) * breachEnv * 0.55f;
+
+                            float cutoff = 650.0f + 3200.0f * breachEnv;
+                            ProcessSvfBandpass(noiseL, cutoff, q: 2.2f, ref dv.SvfIc1L, ref dv.SvfIc2L, out float bpL, out float lpL);
+                            ProcessSvfBandpass(noiseR, cutoff, q: 2.2f, ref dv.SvfIc1R, ref dv.SvfIc2R, out float bpR, out float lpR);
+
+                            outL = ping + bpL * expDecay * 0.45f;
+                            outR = ping + bpR * expDecay * 0.45f;
+                            break;
+                        }
+
+                        case DestructionSoundKind.DrillSupernovaBlast:
+                        {
+                            float blastEnv = MathF.Exp(-2.8f * normTime);
+                            float blastFreq = (24.0f + 96.0f * blastEnv * blastEnv) / dv.Scale;
+                            dv.SubPhase = WrapPhase(dv.SubPhase + blastFreq * InvSampleRate);
+                            float sub = (MathF.Sin(dv.SubPhase * TwoPi) + MathF.Sin(dv.SubPhase * 2.0f * TwoPi) * 0.28f) * blastEnv * 0.95f;
+
+                            float sweepCutoff = 160.0f + 2800.0f * MathF.Exp(-3.8f * normTime);
+                            ProcessSvfBandpass(noiseL, sweepCutoff, q: 1.8f, ref dv.SvfIc1L, ref dv.SvfIc2L, out float bpL, out float lpL);
+                            ProcessSvfBandpass(noiseR, sweepCutoff * 1.05f, q: 1.8f, ref dv.SvfIc1R, ref dv.SvfIc2R, out float bpR, out float lpR);
+
+                            outL = sub + (bpL * 0.55f + lpL * 0.40f) * expDecay;
+                            outR = sub + (bpR * 0.55f + lpR * 0.40f) * expDecay;
+                            break;
+                        }
                     }
 
                     busDestructionL += outL * dv.GainL * env;
@@ -1899,8 +2229,10 @@ public partial class EngineThrusterAudio : AudioStreamPlayer
             float finalL = SoftMasterLimit(dcOutL * 1.18f);
             float finalR = SoftMasterLimit(dcOutR * 1.18f);
 
-            _playback.PushFrame(new Vector2(finalL, finalR));
+            _outputBuffer[i] = new Vector2(finalL, finalR);
         }
+
+        _playback.PushBuffer(new ReadOnlySpan<Vector2>(_outputBuffer, 0, framesToPush));
     }
 
     // =========================================================================
